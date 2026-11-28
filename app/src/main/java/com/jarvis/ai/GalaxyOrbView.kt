@@ -69,7 +69,6 @@ class GalaxyOrbView @JvmOverloads constructor(
             val size = 0.55f + ((i * 29) % 100) / 100f * 1.05f
             particles.add(Particle(latitude, longitude, phase, speed, hue, size, depthLayer))
         }
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
     }
 
     fun setMode(next: Mode) {
