@@ -399,10 +399,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
         }
         voiceRow.addView(button("„Jarvis“ aktivieren") {
-            startWakeWordListening()
+            startWakeWordService()
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
         voiceRow.addView(button("Mikrofon stoppen") {
             stopWakeWordListening(disablePreference = true)
+            stopService(Intent(this, WakeWordService::class.java).setAction(WakeWordService.ACTION_STOP))
+            updateCloudStatus("Wakeword und Mikrofon-Dienst ausgeschaltet.")
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) })
         root.addView(voiceRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
 
@@ -429,10 +431,30 @@ class MainActivity : Activity() {
             wakeStartPending = false
             if (!isFinishing && cloudTranscript != null && !wakeWordActive &&
                 cloudPrefs.getBoolean("wakeword_enabled", false)
-            ) startWakeWordListening()
+            ) startWakeWordService()
         }
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.action == WakeWordService.ACTION_WAKE) activateAfterWakeWord()
+    }
+
+    private fun activateAfterWakeWord() {
+        if (cloudTranscript == null) {
+            mainHandler.postDelayed({ activateAfterWakeWord() }, 300)
+            return
+        }
+        wakeWordActive = true
+        awaitingVoiceCommand = true
+        cloudPrefs.edit().putBoolean("wakeword_enabled", true).apply()
+        ensureTextToSpeech()
+        galaxyOrbView?.setMode(GalaxyOrbView.Mode.THINKING)
+        updateCloudStatus("JARVIS erkannt. Sprich jetzt deinen Befehl.")
+        appendCloudTranscript("JARVIS: Ich bin startklar. Was kann ich für dich tun?")
+        speakWakeText("Ich bin startklar. Was kann ich für dich tun?")
+    }
     override fun onResume() {
         super.onResume()
         autoStartWakeWordIfEnabled()
@@ -541,6 +563,30 @@ class MainActivity : Activity() {
         runOnUiThread { cloudStatus?.text = text }
     }
 
+    private fun startWakeWordService() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Toast.makeText(this, "Für lokale Wakeword-Erkennung ist Android 12 oder neuer erforderlich.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingWakePermission = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
+            return
+        }
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            Toast.makeText(this, "Dieses Gerät bietet keine lokale Spracherkennung. Es wird kein Cloud-Mikrofon-Fallback gestartet.", Toast.LENGTH_LONG).show()
+            return
+        }
+        cloudPrefs.edit().putBoolean("wakeword_enabled", true).apply()
+        try {
+            val serviceIntent = Intent(this, WakeWordService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
+            updateCloudStatus("Wakeword aktiv. Android zeigt eine dauerhafte Mikrofon-Benachrichtigung.")
+        } catch (_: Exception) {
+            cloudPrefs.edit().putBoolean("wakeword_enabled", false).apply()
+            Toast.makeText(this, "Mikrofon-Dienst konnte nicht gestartet werden.", Toast.LENGTH_LONG).show()
+        }
+    }
     private fun startWakeWordListening() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             Toast.makeText(this, "Für die lokale Wakeword-Erkennung ist Android 12 oder neuer erforderlich.", Toast.LENGTH_LONG).show()
@@ -691,7 +737,7 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_MICROPHONE) {
             val shouldStart = pendingWakePermission && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
             pendingWakePermission = false
-            if (shouldStart) startWakeWordListening()
+            if (shouldStart) startWakeWordService()
             else Toast.makeText(this, "Mikrofonberechtigung wurde nicht erteilt.", Toast.LENGTH_LONG).show()
         }
     }
