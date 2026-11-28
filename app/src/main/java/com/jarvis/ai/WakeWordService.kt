@@ -1,0 +1,132 @@
+package com.jarvis.ai
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import java.util.Locale
+
+/** Visible, explicitly enabled, on-device-only wake-word foreground service. */
+class WakeWordService : Service() {
+    private var recognizer: SpeechRecognizer? = null
+    private var active = false
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL, "JARVIS Wakeword", NotificationManager.IMPORTANCE_LOW)
+            channel.description = "Mikrofon aktiv: JARVIS wartet auf sein Aktivierungswort."
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopMonitoring()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (active) return START_NOT_STICKY
+        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val stop = Intent(this, WakeWordService::class.java).setAction(ACTION_STOP)
+        val pending = PendingIntent.getService(this, 77, stop,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+        val notification = builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("JARVIS wartet auf „JARVIS“")
+            .setContentText("Mikrofon aktiv · lokale Erkennung")
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", pending)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else startForeground(NOTIFICATION_ID, notification)
+            active = true
+            listen()
+        } catch (_: Exception) {
+            stopMonitoring()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun listen() {
+        if (!active) return
+        try {
+            recognizer?.destroy()
+            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) { retry(900) }
+                    override fun onResults(results: Bundle?) {
+                        val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (Regex("\\bjarvis\\b", RegexOption.IGNORE_CASE).containsMatchIn(heard)) wake()
+                        else retry(250)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.GERMANY.toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
+            recognizer?.startListening(request)
+        } catch (_: Exception) { retry(1200) }
+    }
+
+    private fun retry(delay: Long) {
+        Handler(mainLooper).postDelayed({ if (active) listen() }, delay)
+    }
+
+    private fun wake() {
+        active = false
+        try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_WAKE
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        startActivity(intent)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun stopMonitoring() {
+        active = false
+        try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() { stopMonitoring(); super.onDestroy() }
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_STOP = "com.jarvis.ai.WAKEWORD_STOP"
+        const val ACTION_WAKE = "com.jarvis.ai.WAKEWORD_TRIGGERED"
+        private const val CHANNEL = "jarvis_wakeword"
+        private const val NOTIFICATION_ID = 7321
+    }
+}
