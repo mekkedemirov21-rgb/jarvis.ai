@@ -49,6 +49,7 @@ class MainActivity : Activity() {
     private var cloudScroll: ScrollView? = null
     private var cloudInput: EditText? = null
     private var cloudStatus: TextView? = null
+    private var galaxyOrbView: GalaxyOrbView? = null
     private var modelInput: EditText? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
@@ -118,8 +119,10 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.CENTER
         })
         page.addView(label("P E R S O N A L   A S S I S T A N T", 9f, Color.rgb(115, 153, 181)).apply {
-            gravity = android.view.Gravity.CENTER; setPadding(0, dp(6), 0, dp(25))
+            gravity = android.view.Gravity.CENTER; setPadding(0, dp(6), 0, dp(12))
         })
+        page.addView(GalaxyOrbView(this).also { galaxyOrbView = it },
+            LinearLayout.LayoutParams(-1, dp(210)).apply { bottomMargin = dp(12) })
 
         page.addView(button("Ollama Cloud direkt testen (Free-Kontingent)") {
             showOllamaCloudSetup()
@@ -332,6 +335,8 @@ class MainActivity : Activity() {
         header.addView(button("Einstellungen") { showOllamaCloudSetup() },
             LinearLayout.LayoutParams(-2, dp(42)))
         root.addView(header)
+        root.addView(GalaxyOrbView(this).also { galaxyOrbView = it },
+            LinearLayout.LayoutParams(-1, dp(220)))
 
         val modelName = cloudPrefs.getString("model_name", "gpt-oss:20b").orEmpty()
         val modelField = EditText(this).apply {
@@ -471,6 +476,7 @@ class MainActivity : Activity() {
         cloudMessages.takeLast(10).forEach { requestMessages.put(it) }
         appendCloudTranscript("Du: $prompt")
         updateCloudStatus("JARVIS denkt …")
+        galaxyOrbView?.setMode(GalaxyOrbView.Mode.THINKING)
         cloudRequestPending = true
         cloudInput?.isEnabled = false
 
@@ -515,6 +521,7 @@ class MainActivity : Activity() {
                     appendCloudTranscript("JARVIS: $answer")
                     updateCloudStatus("Antwort von Ollama Cloud · Modell $model")
                     if (speakReply && wakeWordActive) speakWakeText(answer.take(1200))
+                    else galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -524,6 +531,7 @@ class MainActivity : Activity() {
                     appendCloudTranscript("JARVIS: $msg")
                     updateCloudStatus("Anfrage fehlgeschlagen")
                     if (speakReply && wakeWordActive) speakWakeText("Entschuldigung, ich konnte gerade nicht antworten. $msg")
+                    else galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
                 }
             }
         }.start()
@@ -556,10 +564,13 @@ class MainActivity : Activity() {
             speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
+                        galaxyOrbView?.setMode(GalaxyOrbView.Mode.LISTENING)
                         updateCloudStatus(if (awaitingVoiceCommand) "Ich höre zu …" else "Ich höre auf „Jarvis“ … (App geöffnet lassen)")
                     }
                     override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        galaxyOrbView?.setAudioLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+                    }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
@@ -587,15 +598,22 @@ class MainActivity : Activity() {
         textToSpeech = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 textToSpeech?.setLanguage(Locale.GERMANY)
+                // Lower pitch and a measured pace give the device voice a calmer, deeper JARVIS character.
+                textToSpeech?.setSpeechRate(0.94f)
+                textToSpeech?.setPitch(0.88f)
                 textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
+                    override fun onStart(utteranceId: String?) {
+                        galaxyOrbView?.setMode(GalaxyOrbView.Mode.SPEAKING)
+                    }
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
+                            galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
                             if (wakeWordActive) scheduleListeningCycle(350)
                         }
                     }
                     override fun onError(utteranceId: String?) {
                         mainHandler.post {
+                            galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
                             if (wakeWordActive) scheduleListeningCycle(500)
                         }
                     }
@@ -611,6 +629,7 @@ class MainActivity : Activity() {
             return
         }
         val utterance = "jarvis_" + System.currentTimeMillis()
+        galaxyOrbView?.setMode(GalaxyOrbView.Mode.SPEAKING)
         val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utterance)
         if (result == TextToSpeech.ERROR) scheduleListeningCycle(500)
     }
@@ -629,6 +648,7 @@ class MainActivity : Activity() {
         }
         if (Regex("\\bjarvis\\b", RegexOption.IGNORE_CASE).containsMatchIn(heard)) {
             awaitingVoiceCommand = true
+            galaxyOrbView?.setMode(GalaxyOrbView.Mode.THINKING)
             updateCloudStatus("JARVIS erkannt. Ich antworte …")
             speakWakeText("Ich bin startklar. Was kann ich für dich tun?")
         } else {
@@ -656,6 +676,8 @@ class MainActivity : Activity() {
 
     private fun stopWakeWordListening(disablePreference: Boolean = false) {
         wakeWordActive = false
+        galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
+        galaxyOrbView?.setAudioLevel(0f)
         if (disablePreference) cloudPrefs.edit().putBoolean("wakeword_enabled", false).apply()
         awaitingVoiceCommand = false
         try { speechRecognizer?.cancel() } catch (_: Exception) {}
@@ -701,6 +723,8 @@ class MainActivity : Activity() {
             bar.addView(button("Verbindung ändern") { showSetup() },
                 LinearLayout.LayoutParams(-2, dp(42)))
             root.addView(bar)
+            root.addView(GalaxyOrbView(this).also { galaxyOrbView = it },
+                LinearLayout.LayoutParams(-1, dp(205)))
 
             val web = WebView(this)
             webView = web
