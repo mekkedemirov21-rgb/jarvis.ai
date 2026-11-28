@@ -70,6 +70,7 @@ class MainActivity : Activity() {
         else if (!OllamaKeyVault.read(this).isNullOrBlank()) showOllamaChat()
         else showSetup()
         requestNotificationPermissionIfNeeded()
+        if (intent?.action == WakeWordService.ACTION_WAKE) mainHandler.post { activateAfterWakeWord() }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -446,9 +447,7 @@ class MainActivity : Activity() {
             mainHandler.postDelayed({ activateAfterWakeWord() }, 300)
             return
         }
-        wakeWordActive = true
-        awaitingVoiceCommand = true
-        cloudPrefs.edit().putBoolean("wakeword_enabled", true).apply()
+        startWakeWordListening(awaitCommand = true, beginListening = false)
         ensureTextToSpeech()
         galaxyOrbView?.setMode(GalaxyOrbView.Mode.THINKING)
         updateCloudStatus("JARVIS erkannt. Sprich jetzt deinen Befehl.")
@@ -587,7 +586,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Mikrofon-Dienst konnte nicht gestartet werden.", Toast.LENGTH_LONG).show()
         }
     }
-    private fun startWakeWordListening() {
+    private fun startWakeWordListening(awaitCommand: Boolean = false, beginListening: Boolean = true) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             Toast.makeText(this, "Für die lokale Wakeword-Erkennung ist Android 12 oder neuer erforderlich.", Toast.LENGTH_LONG).show()
             return
@@ -603,7 +602,7 @@ class MainActivity : Activity() {
         }
         stopWakeWordListening()
         wakeWordActive = true
-        awaitingVoiceCommand = false
+        awaitingVoiceCommand = awaitCommand
         cloudPrefs.edit().putBoolean("wakeword_enabled", true).apply()
         ensureTextToSpeech()
         try {
@@ -631,8 +630,8 @@ class MainActivity : Activity() {
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
             }
-            updateCloudStatus("Wakeword aktiv: Sage „Jarvis“. App geöffnet lassen.")
-            scheduleListeningCycle(250)
+            updateCloudStatus(if (awaitingVoiceCommand) "Ich höre auf deinen Befehl …" else "Wakeword aktiv: Sage „Jarvis“.")
+            if (beginListening) scheduleListeningCycle(250)
         } catch (_: Exception) {
             stopWakeWordListening()
             Toast.makeText(this, "Die lokale Spracherkennung konnte nicht gestartet werden.", Toast.LENGTH_LONG).show()
