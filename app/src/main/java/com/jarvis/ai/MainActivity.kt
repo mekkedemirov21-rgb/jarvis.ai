@@ -53,6 +53,8 @@ class MainActivity : Activity() {
     private var modelInput: EditText? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
     private var wakeWordActive = false
     private var awaitingVoiceCommand = false
     private var pendingWakePermission = false
@@ -458,7 +460,7 @@ class MainActivity : Activity() {
             val value = cloudInput?.text?.toString()?.trim().orEmpty()
             if (value.isNotBlank()) {
                 cloudInput?.setText("")
-                executeLocalCommand(value, false)
+                executeLocalCommand(value, true)
             }
         }, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(8) })
 
@@ -563,7 +565,7 @@ class MainActivity : Activity() {
         }
         appendCloudTranscript("JARVIS: $reply")
         updateCloudStatus("Offline-Befehl verarbeitet.")
-        if (speak && wakeWordActive) speakWakeText(reply)
+        if (speak) speakWakeText(reply)
         else galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
     }
 
@@ -792,13 +794,18 @@ class MainActivity : Activity() {
         if (textToSpeech != null) return
         textToSpeech = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                textToSpeech?.setLanguage(Locale.GERMANY)
-                // Lower pitch and a measured pace give the device voice a calmer, deeper JARVIS character.
-                textToSpeech?.setSpeechRate(0.94f)
-                textToSpeech?.setPitch(0.88f)
-                textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                val engine = textToSpeech ?: return@TextToSpeech
+                val languageResult = engine.setLanguage(Locale.GERMANY)
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    engine.setLanguage(Locale.getDefault())
+                }
+                engine.setSpeechRate(0.92f)
+                engine.setPitch(0.86f)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
-                        galaxyOrbView?.setMode(GalaxyOrbView.Mode.SPEAKING)
+                        runOnUiThread { galaxyOrbView?.setMode(GalaxyOrbView.Mode.SPEAKING) }
                     }
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
@@ -814,31 +821,40 @@ class MainActivity : Activity() {
                     }
                     override fun onError(utteranceId: String?) {
                         mainHandler.post {
-                            galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
+                            updateCloudStatus("Sprachausgabe fehlgeschlagen. Bitte installiere/aktualisiere eine deutsche TTS-Stimme in Android.")
+                            galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
                             if (wakeWordActive) {
-                                if (awaitingVoiceCommand) scheduleListeningCycle(500)
-                                else {
-                                    stopWakeWordListening()
-                                    startWakeWordService()
-                                }
+                                stopWakeWordListening()
+                                startWakeWordService()
                             }
                         }
                     }
                 })
+                ttsReady = true
+                val queued = pendingSpeech
+                pendingSpeech = null
+                if (!queued.isNullOrBlank()) speakWakeText(queued)
+            } else {
+                ttsReady = false
+                updateCloudStatus("Keine Text-zu-Sprache-Engine verfügbar. Installiere auf Android eine deutsche Sprachausgabe.")
+                Toast.makeText(this, "Bitte unter Einstellungen eine Text-zu-Sprache-Stimme installieren.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
     private fun speakWakeText(text: String) {
-        val engine = textToSpeech
-        if (engine == null) {
-            scheduleListeningCycle(500)
+        if (!ttsReady || textToSpeech == null) {
+            pendingSpeech = text
+            ensureTextToSpeech()
             return
         }
         val utterance = "jarvis_" + System.currentTimeMillis()
         galaxyOrbView?.setMode(GalaxyOrbView.Mode.SPEAKING)
-        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utterance)
-        if (result == TextToSpeech.ERROR) scheduleListeningCycle(500)
+        val result = textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utterance)
+        if (result == TextToSpeech.ERROR) {
+            updateCloudStatus("Sprachausgabe nicht verfügbar. Prüfe die installierte TTS-Stimme.")
+            galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
+        }
     }
 
     private fun handleWakeRecognition(heardText: String) {
