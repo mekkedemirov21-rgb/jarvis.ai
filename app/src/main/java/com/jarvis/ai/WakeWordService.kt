@@ -20,6 +20,7 @@ import java.util.Locale
 class WakeWordService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var active = false
+    private var wakeTriggered = false
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(mainLooper)
     private var retryTask: Runnable? = null
@@ -60,6 +61,7 @@ class WakeWordService : Service() {
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else startForeground(NOTIFICATION_ID, notification)
             active = true
+            wakeTriggered = false
             val power = getSystemService(POWER_SERVICE) as PowerManager
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:WakeWord").apply {
                 setReferenceCounted(false)
@@ -87,10 +89,12 @@ class WakeWordService : Service() {
                     override fun onError(error: Int) { retry(900) }
                     override fun onResults(results: Bundle?) {
                         val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (Regex("\\bjarvis\\b", RegexOption.IGNORE_CASE).containsMatchIn(heard)) wake()
-                        else retry(250)
+                        if (isWakeWord(heard)) wake() else retry(250)
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (isWakeWord(heard)) wake()
+                    }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
             }
@@ -98,11 +102,22 @@ class WakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.GERMANY.toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             recognizer?.startListening(request)
         } catch (_: Exception) { retry(1200) }
+    }
+
+    private fun isWakeWord(text: String): Boolean {
+        if (wakeTriggered) return false
+        val normalized = text.lowercase(Locale.GERMANY)
+            .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+            .replace("ß", "ss")
+        val match = Regex("\\b(jarvis|jervis|ja(r)?wis|dsch[aä]rwis)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(normalized)
+        if (match) wakeTriggered = true
+        return match
     }
 
     private fun retry(delay: Long) {
