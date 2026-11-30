@@ -495,7 +495,7 @@ class MainActivity : Activity() {
         val command = raw.trim()
         appendCloudTranscript("Du: $command")
         val normalized = command.lowercase(Locale.GERMANY)
-        val reply: String
+        var reply = ""
         try {
             when {
                 normalized.contains("wie spät") || normalized.contains("uhrzeit") ->
