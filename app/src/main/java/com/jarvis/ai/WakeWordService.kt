@@ -37,7 +37,7 @@ class WakeWordService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopMonitoring()
             stopSelf()
-            return START_STICKY
+            return START_NOT_STICKY
         }
         if (active) return START_NOT_STICKY
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
@@ -70,7 +70,7 @@ class WakeWordService : Service() {
             stopMonitoring()
             stopSelf()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun listen() {
