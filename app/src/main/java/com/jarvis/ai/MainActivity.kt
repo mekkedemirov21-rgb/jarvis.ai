@@ -63,12 +63,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(5, 8, 12)
         window.navigationBarColor = Color.rgb(5, 8, 12)
-        baseUrl = prefs.getString(KEY_BASE_URL, "").orEmpty()
-        val cloudSelected = cloudPrefs.getBoolean("selected_mode", false)
-        if (cloudSelected && !OllamaKeyVault.read(this).isNullOrBlank()) showOllamaChat()
-        else if (isAllowedBaseUrl(baseUrl)) showDashboard()
-        else if (!OllamaKeyVault.read(this).isNullOrBlank()) showOllamaChat()
-        else showSetup()
+        if (intent?.action == WakeWordService.ACTION_WAKE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        showLocalHome()
         requestNotificationPermissionIfNeeded()
         if (intent?.action == WakeWordService.ACTION_WAKE) mainHandler.post { activateAfterWakeWord() }
     }
@@ -423,6 +422,150 @@ class MainActivity : Activity() {
         autoStartWakeWordIfEnabled()
     }
 
+    private fun showLocalHome() {
+        webView?.apply { stopLoading(); destroy() }
+        webView = null
+        stopWakeWordListening()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setBackgroundColor(Color.rgb(5, 8, 12))
+        }
+        root.addView(label("J A R V I S", 25f, Color.rgb(235, 246, 255), true))
+        root.addView(label("PERSÖNLICHER ASSISTENT · OFFLINE-MODUS", 10f, Color.rgb(115, 153, 181)).apply {
+            setPadding(0, dp(3), 0, dp(5))
+        })
+        root.addView(GalaxyOrbView(this).also { galaxyOrbView = it },
+            LinearLayout.LayoutParams(-1, dp(230)))
+        root.addView(label(
+            "Ich kann einfache Aufgaben direkt auf deinem Handy ausführen. Kein KI-Key, kein Ollama und kein Companion nötig.",
+            13f, Color.rgb(174, 195, 211)
+        ).apply { setPadding(0, dp(4), 0, dp(12)) })
+
+        val command = EditText(this).apply {
+            hint = "Sag oder schreib einen Befehl …"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(Color.rgb(235, 246, 255))
+            setHintTextColor(Color.rgb(95, 116, 134))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = inputBackground()
+        }
+        cloudInput = command
+        root.addView(command, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        root.addView(button("Befehl ausführen") {
+            val value = cloudInput?.text?.toString()?.trim().orEmpty()
+            if (value.isNotBlank()) {
+                cloudInput?.setText("")
+                executeLocalCommand(value, false)
+            }
+        }, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(8) })
+
+        val wakeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        wakeRow.addView(button("„JARVIS“ aktivieren") {
+            startWakeWordService()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(5) })
+        wakeRow.addView(button("Mikrofon stoppen") {
+            stopWakeWordListening(disablePreference = true)
+            stopService(Intent(this@MainActivity, WakeWordService::class.java).setAction(WakeWordService.ACTION_STOP))
+            updateCloudStatus("Wakeword ausgeschaltet.")
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(5) })
+
+        root.addView(wakeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val transcriptScroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(7, 13, 20)) }
+        val transcript = label(
+            "JARVIS: Bereit. Beispiele: „Wie spät ist es?“, „Öffne WhatsApp“, „Timer 5 Minuten“, „Suche nach Wetter“.",
+            13f, Color.rgb(225, 238, 249)
+        ).apply { setPadding(dp(12), dp(10), dp(12), dp(10)) }
+        cloudTranscript = transcript
+        transcriptScroll.addView(transcript)
+        root.addView(transcriptScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+        cloudStatus = label(
+            if (cloudPrefs.getBoolean("wakeword_enabled", false)) "Wakeword ist vorgemerkt. Tippe Aktivieren, um den Mikrofon-Dienst zu starten."
+            else "Wakeword aus. Für dauerhafte Erkennung muss JARVIS ausdrücklich aktiviert werden.",
+            10f, Color.rgb(135, 158, 178)
+        ).apply { setPadding(dp(2), dp(6), dp(2), 0) }
+        root.addView(cloudStatus)
+        setContentView(root)
+    }
+
+    private fun executeLocalCommand(raw: String, speak: Boolean) {
+        val command = raw.trim()
+        appendCloudTranscript("Du: $command")
+        val normalized = command.lowercase(Locale.GERMANY)
+        val reply: String
+        try {
+            when {
+                normalized.contains("wie spät") || normalized.contains("uhrzeit") ->
+                    reply = "Es ist ${java.text.SimpleDateFormat("HH:mm", Locale.GERMANY).format(java.util.Date())} Uhr."
+                normalized.contains("welches datum") || normalized.contains("heute für ein tag") || normalized == "datum" ->
+                    reply = "Heute ist ${java.text.SimpleDateFormat("EEEE, d. MMMM yyyy", Locale.GERMANY).format(java.util.Date())}."
+                Regex("(?:timer|stoppuhr).*?(\\d{1,3})\\s*(sekunden?|sek|minuten?|min|stunden?|std)").containsMatchIn(normalized) -> {
+                    val match = Regex("(?:timer|stoppuhr).*?(\\d{1,3})\\s*(sekunden?|sek|minuten?|min|stunden?|std)").find(normalized)!!
+                    val amount = match.groupValues[1].toInt()
+                    val unit = match.groupValues[2]
+                    val seconds = when { unit.startsWith("st") -> amount * 3600; unit.startsWith("min") -> amount * 60; else -> amount }
+                    startActivity(Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
+                        .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, "JARVIS Timer")
+                        .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false))
+                    reply = "Ich habe den Timer vorbereitet. Bitte bestätige ihn in der Uhr-App."
+                }
+                Regex("(?:wecker|alarm).*?(\\d{1,2})[:.](\\d{2})").containsMatchIn(normalized) -> {
+                    val match = Regex("(?:wecker|alarm).*?(\\d{1,2})[:.](\\d{2})").find(normalized)!!
+                    val hour = match.groupValues[1].toInt().coerceIn(0, 23)
+                    val minute = match.groupValues[2].toInt().coerceIn(0, 59)
+                    startActivity(Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+                        .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+                        .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, "JARVIS"))
+                    reply = "Ich habe den Wecker für %02d:%02d vorbereitet. Bitte bestätige ihn.".format(hour, minute)
+                }
+                normalized.startsWith("suche nach ") || normalized.startsWith("such nach ") -> {
+                    val query = command.substringAfter("nach", "").trim()
+                    startActivity(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, query))
+                    reply = "Ich suche nach $query."
+                }
+                normalized.startsWith("navigiere zu ") || normalized.startsWith("route zu ") || normalized.startsWith("fahre zu ") -> {
+                    val destination = command.substringAfter(" zu ").trim()
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(destination))))
+                    reply = "Ich öffne die Navigation zu $destination."
+                }
+                normalized.startsWith("öffne ") || normalized.startsWith("starte ") || normalized.startsWith("open ") -> {
+                    val app = normalized.removePrefix("öffne ").removePrefix("starte ").removePrefix("open ").trim()
+                    val packageName = when {
+                        app.contains("whatsapp business") -> "com.whatsapp.w4b"
+                        app.contains("whatsapp") -> "com.whatsapp"
+                        app.contains("spotify") || app.contains("musik") -> "com.spotify.music"
+                        app.contains("youtube") -> "com.google.android.youtube"
+                        app.contains("chrome") || app.contains("browser") || app.contains("internet") -> "com.android.chrome"
+                        app.contains("maps") || app.contains("karten") -> "com.google.android.apps.maps"
+                        else -> null
+                    }
+                    val launch = when {
+                        app.contains("kamera") || app.contains("camera") -> Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                        app.contains("einstellung") -> Intent(android.provider.Settings.ACTION_SETTINGS)
+                        app.contains("kalender") -> Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR)
+                        app.contains("telefon") || app.contains("anruf") -> Intent(Intent.ACTION_DIAL)
+                        app.contains("nachrichten") || app.contains("sms") -> Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
+                        packageName != null -> packageManager.getLaunchIntentForPackage(packageName)
+                        else -> null
+                    }
+                    if (launch == null) reply = "Diese App habe ich nicht gefunden. Prüfe bitte, ob sie installiert ist."
+                    else { startActivity(launch); reply = "Ich öffne $app." }
+                }
+                else -> reply = "Diesen Befehl kann ich offline noch nicht ausführen. Probiere: Uhrzeit, Datum, Apps öffnen, Timer, Wecker oder Navigation."
+            }
+        } catch (_: Exception) {
+            reply = "Das hat nicht geklappt. Möglicherweise fehlt die passende App oder Berechtigung."
+        }
+        appendCloudTranscript("JARVIS: $reply")
+        updateCloudStatus("Offline-Befehl verarbeitet.")
+        if (speak && wakeWordActive) speakWakeText(reply)
+        else galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
+    }
+
     private fun autoStartWakeWordIfEnabled() {
         if (!cloudPrefs.getBoolean("wakeword_enabled", false) ||
             cloudTranscript == null || wakeWordActive || wakeStartPending
@@ -653,7 +796,13 @@ class MainActivity : Activity() {
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
                             galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
-                            if (wakeWordActive) scheduleListeningCycle(350)
+                            if (wakeWordActive) {
+                                if (awaitingVoiceCommand) scheduleListeningCycle(350)
+                                else {
+                                    stopWakeWordListening()
+                                    startWakeWordService()
+                                }
+                            }
                         }
                     }
                     override fun onError(utteranceId: String?) {
@@ -685,7 +834,7 @@ class MainActivity : Activity() {
         if (awaitingVoiceCommand) {
             awaitingVoiceCommand = false
             if (heard.isNotBlank()) {
-                sendOllamaPrompt(heard, true)
+                executeLocalCommand(heard, true)
             } else {
                 scheduleListeningCycle(350)
             }
