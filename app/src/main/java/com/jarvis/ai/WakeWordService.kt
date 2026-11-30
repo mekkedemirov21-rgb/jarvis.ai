@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.PowerManager
 import android.os.IBinder
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -19,6 +20,9 @@ import java.util.Locale
 class WakeWordService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var active = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val handler = Handler(mainLooper)
+    private var retryTask: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -33,7 +37,7 @@ class WakeWordService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopMonitoring()
             stopSelf()
-            return START_NOT_STICKY
+            return START_STICKY
         }
         if (active) return START_NOT_STICKY
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
@@ -56,6 +60,11 @@ class WakeWordService : Service() {
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else startForeground(NOTIFICATION_ID, notification)
             active = true
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:WakeWord").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
             listen()
         } catch (_: Exception) {
             stopMonitoring()
@@ -97,7 +106,9 @@ class WakeWordService : Service() {
     }
 
     private fun retry(delay: Long) {
-        Handler(mainLooper).postDelayed({ if (active) listen() }, delay)
+        retryTask?.let { handler.removeCallbacks(it) }
+        retryTask = Runnable { if (active) listen() }
+        handler.postDelayed(retryTask!!, delay)
     }
 
     private fun wake() {
@@ -115,8 +126,12 @@ class WakeWordService : Service() {
 
     private fun stopMonitoring() {
         active = false
+        retryTask?.let { handler.removeCallbacks(it) }
+        retryTask = null
         try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
