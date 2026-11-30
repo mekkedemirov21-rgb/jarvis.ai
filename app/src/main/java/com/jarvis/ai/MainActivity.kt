@@ -475,6 +475,12 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(5) })
 
         root.addView(wakeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val featureRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        featureRow.addView(button("Gedächtnis") { showMemoryDialog() },
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(5) })
+        featureRow.addView(button("Kalender") { openCalendarComposer() },
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(5) })
+        root.addView(featureRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         val transcriptScroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(7, 13, 20)) }
         val transcript = label(
             "JARVIS: Bereit. Beispiele: „Wie spät ist es?“, „Öffne WhatsApp“, „Timer 5 Minuten“, „Suche nach Wetter“.",
@@ -493,6 +499,45 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun memoryPreferences() = getSharedPreferences("jarvis_memory", MODE_PRIVATE)
+
+    private fun rememberFact(fact: String): Int {
+        val memories = memoryPreferences().getStringSet("facts", emptySet())?.toMutableSet() ?: mutableSetOf()
+        memories.add(fact.trim())
+        memoryPreferences().edit().putStringSet("facts", memories).apply()
+        return memories.size
+    }
+
+    private fun showMemoryDialog() {
+        val facts = memoryPreferences().getStringSet("facts", emptySet())?.sorted().orEmpty()
+        val message = if (facts.isEmpty()) {
+            "Dein Gedächtnis ist noch leer. Sag zum Beispiel: „Merke dir, dass ich morgens Kaffee trinke.“"
+        } else facts.mapIndexed { index, fact -> "${index + 1}. $fact" }.joinToString("\\n")
+        AlertDialog.Builder(this)
+            .setTitle("JARVIS · Gedächtnis")
+            .setMessage(message)
+            .setPositiveButton("Schließen", null)
+            .setNeutralButton("Gedächtnis leeren") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Alles vergessen?")
+                    .setMessage("Alle lokal gespeicherten Erinnerungen werden gelöscht.")
+                    .setNegativeButton("Abbrechen", null)
+                    .setPositiveButton("Löschen") { _, _ ->
+                        memoryPreferences().edit().remove("facts").apply()
+                        Toast.makeText(this, "Gedächtnis geleert.", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }.show()
+    }
+
+    private fun openCalendarComposer() {
+        try {
+            startActivity(Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                .putExtra(android.provider.CalendarContract.Events.TITLE, "Termin mit JARVIS"))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Keine Kalender-App gefunden.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun executeLocalCommand(raw: String, speak: Boolean) {
         val command = raw.trim()
         appendCloudTranscript("Du: $command")
@@ -500,6 +545,27 @@ class MainActivity : Activity() {
         var reply = ""
         try {
             when {
+                normalized.startsWith("merke dir ") || normalized.startsWith("merk dir ") || normalized.startsWith("speichere ") -> {
+                    val fact = command.substringAfter(" ").trim().removePrefix("dir ").trim()
+                    if (fact.isBlank()) reply = "Was soll ich mir merken?"
+                    else reply = "Gespeichert. Ich habe es in deinem lokalen Gedächtnis abgelegt. Insgesamt: ${rememberFact(fact)} Erinnerungen."
+                }
+                normalized.contains("was weißt du über mich") || normalized.contains("was hast du dir gemerkt") || normalized.contains("zeige mein gedächtnis") -> {
+                    val facts = memoryPreferences().getStringSet("facts", emptySet())?.toList().orEmpty()
+                    reply = if (facts.isEmpty()) "Ich habe mir noch nichts gemerkt."
+                    else "Ich erinnere mich an: " + facts.joinToString(". ")
+                }
+                normalized.startsWith("vergiss ") -> {
+                    val target = command.substringAfter("vergiss ", "").trim()
+                    val memories = memoryPreferences().getStringSet("facts", emptySet())?.toMutableSet() ?: mutableSetOf()
+                    val removed = memories.removeAll { it.contains(target, ignoreCase = true) }
+                    memoryPreferences().edit().putStringSet("facts", memories).apply()
+                    reply = if (removed) "Okay. Ich habe passende Erinnerungen gelöscht." else "Dazu habe ich keine Erinnerung gefunden."
+                }
+                normalized.startsWith("erinnere mich") || normalized.startsWith("termin ") -> {
+                    openCalendarComposer()
+                    reply = "Ich habe deinen Kalender geöffnet. Bitte ergänze Datum, Uhrzeit und Titel und bestätige den Termin."
+                }
                 normalized.contains("wie spät") || normalized.contains("uhrzeit") ->
                     reply = "Es ist ${java.text.SimpleDateFormat("HH:mm", Locale.GERMANY).format(java.util.Date())} Uhr."
                 normalized.contains("welches datum") || normalized.contains("heute für ein tag") || normalized == "datum" ->
