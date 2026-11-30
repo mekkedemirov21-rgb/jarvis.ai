@@ -479,6 +479,7 @@ class MainActivity : Activity() {
             13f, Color.rgb(225, 238, 249)
         ).apply { setPadding(dp(12), dp(10), dp(12), dp(10)) }
         cloudTranscript = transcript
+        cloudScroll = transcriptScroll
         transcriptScroll.addView(transcript)
         root.addView(transcriptScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
         cloudStatus = label(
@@ -582,7 +583,13 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent?.action == WakeWordService.ACTION_WAKE) activateAfterWakeWord()
+        if (intent?.action == WakeWordService.ACTION_WAKE) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
+            activateAfterWakeWord()
+        }
     }
 
     private fun activateAfterWakeWord() {
