@@ -815,7 +815,13 @@ class MainActivity : Activity() {
                     override fun onError(utteranceId: String?) {
                         mainHandler.post {
                             galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
-                            if (wakeWordActive) scheduleListeningCycle(500)
+                            if (wakeWordActive) {
+                                if (awaitingVoiceCommand) scheduleListeningCycle(500)
+                                else {
+                                    stopWakeWordListening()
+                                    startWakeWordService()
+                                }
+                            }
                         }
                     }
                 })
