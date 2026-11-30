@@ -428,75 +428,106 @@ class MainActivity : Activity() {
         webView?.apply { stopLoading(); destroy() }
         webView = null
         stopWakeWordListening()
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.rgb(3, 7, 13))
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(12))
-            setBackgroundColor(Color.rgb(5, 8, 12))
+            setPadding(dp(20), dp(18), dp(20), dp(24))
+            setBackgroundColor(Color.rgb(3, 7, 13))
         }
-        root.addView(label("J A R V I S", 25f, Color.rgb(235, 246, 255), true))
-        root.addView(label("PERSÖNLICHER ASSISTENT · OFFLINE-MODUS", 10f, Color.rgb(115, 153, 181)).apply {
-            setPadding(0, dp(3), 0, dp(5))
-        })
-        root.addView(GalaxyOrbView(this).also { galaxyOrbView = it },
-            LinearLayout.LayoutParams(-1, dp(230)))
-        root.addView(label(
-            "Ich kann einfache Aufgaben direkt auf deinem Handy ausführen. Kein KI-Key, kein Ollama und kein Companion nötig.",
-            13f, Color.rgb(174, 195, 211)
-        ).apply { setPadding(0, dp(4), 0, dp(12)) })
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("J.A.R.V.I.S", 27f, Color.rgb(232, 246, 255), true))
+        brand.addView(label("PERSONAL AI SYSTEM  /  LOCAL CORE", 9f, Color.rgb(85, 172, 210)))
+        top.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        val statusPill = label("●  ONLINE", 10f, Color.rgb(75, 235, 181), true).apply {
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(8, 35, 34)); cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(27, 105, 91))
+            }
+        }
+        top.addView(statusPill)
+        root.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(10), dp(12), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(7, 17, 29)); cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(24, 66, 94))
+            }
+        }
+        hero.addView(label("SYSTEM CORE", 10f, Color.rgb(93, 177, 219), true))
+        hero.addView(GalaxyOrbView(this).also { galaxyOrbView = it },
+            LinearLayout.LayoutParams(-1, dp(245)))
+        hero.addView(label("BEREIT FÜR DEINEN BEFEHL", 11f, Color.rgb(167, 213, 237), true))
+        root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+
+        root.addView(label("WAS KANN ICH FÜR DICH TUN?", 10f, Color.rgb(103, 163, 195), true)
+            .apply { setPadding(dp(2), 0, 0, dp(8)) })
 
         val command = EditText(this).apply {
-            hint = "Sag oder schreib einen Befehl …"
+            hint = "Befehl eingeben … z. B. Wie spät ist es?"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setSingleLine(true)
-            textSize = 14f
-            setTextColor(Color.rgb(235, 246, 255))
-            setHintTextColor(Color.rgb(95, 116, 134))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = inputBackground()
+            setSingleLine(true); textSize = 15f
+            setTextColor(Color.rgb(235, 246, 255)); setHintTextColor(Color.rgb(91, 116, 139))
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(8, 19, 31)); cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(38, 91, 125))
+            }
         }
         cloudInput = command
-        root.addView(command, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
-        root.addView(button("Befehl ausführen") {
+        root.addView(command, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(8) })
+        root.addView(button("➤   BEFEHL AUSFÜHREN") {
             val value = cloudInput?.text?.toString()?.trim().orEmpty()
-            if (value.isNotBlank()) {
-                cloudInput?.setText("")
-                executeLocalCommand(value, true)
-            }
-        }, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(8) })
+            if (value.isNotBlank()) { cloudInput?.setText(""); executeLocalCommand(value, true) }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(16) })
 
-        val wakeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        wakeRow.addView(button("„JARVIS“ aktivieren") {
-            startWakeWordService()
-        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(5) })
-        wakeRow.addView(button("Mikrofon stoppen") {
-            stopWakeWordListening(disablePreference = true)
-            stopService(Intent(this@MainActivity, WakeWordService::class.java).setAction(WakeWordService.ACTION_STOP))
-            updateCloudStatus("Wakeword ausgeschaltet.")
-        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(5) })
+        val featuresTitle = label("QUICK ACCESS", 10f, Color.rgb(103, 163, 195), true)
+        root.addView(featuresTitle.apply { setPadding(dp(2), 0, 0, dp(8)) })
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(button("◉  JARVIS AKTIVIEREN") { startWakeWordService() },
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply { rightMargin = dp(5) })
+        row1.addView(button("♫  STIMME TESTEN") { ensureTextToSpeech(); speakWakeText("Sprachausgabe funktioniert. Ich bin JARVIS.") },
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(5) })
+        root.addView(row1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(button("GEDÄCHTNIS") { showMemoryDialog() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(5) })
+        row2.addView(button("KALENDER") { openCalendarComposer() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(5) })
+        root.addView(row2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
-        root.addView(wakeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        val featureRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        featureRow.addView(button("Gedächtnis") { showMemoryDialog() },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(5) })
-        featureRow.addView(button("Kalender") { openCalendarComposer() },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(5) })
-        root.addView(featureRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        val transcriptScroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(7, 13, 20)) }
+        root.addView(label("LIVE-KONSOLE", 10f, Color.rgb(103, 163, 195), true)
+            .apply { setPadding(dp(2), 0, 0, dp(8)) })
+        val transcriptScroll = ScrollView(this).apply {
+            setBackground(GradientDrawable().apply {
+                setColor(Color.rgb(6, 14, 23)); cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(24, 57, 79))
+            })
+        }
         val transcript = label(
-            "JARVIS: Bereit. Beispiele: „Wie spät ist es?“, „Öffne WhatsApp“, „Timer 5 Minuten“, „Suche nach Wetter“.",
-            13f, Color.rgb(225, 238, 249)
-        ).apply { setPadding(dp(12), dp(10), dp(12), dp(10)) }
+            "JARVIS: System bereit. Sag „JARVIS“ oder teste einen Befehl.\\n\\nBeispiele: „Wie spät ist es?“, „Merke dir …“, „Öffne WhatsApp“.",
+            13f, Color.rgb(201, 222, 237)
+        ).apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
         cloudTranscript = transcript
         cloudScroll = transcriptScroll
         transcriptScroll.addView(transcript)
-        root.addView(transcriptScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
-        cloudStatus = label(
-            if (cloudPrefs.getBoolean("wakeword_enabled", false)) "Wakeword ist vorgemerkt. Tippe Aktivieren, um den Mikrofon-Dienst zu starten."
-            else "Wakeword aus. Für dauerhafte Erkennung muss JARVIS ausdrücklich aktiviert werden.",
-            10f, Color.rgb(135, 158, 178)
-        ).apply { setPadding(dp(2), dp(6), dp(2), 0) }
+        root.addView(transcriptScroll, LinearLayout.LayoutParams(-1, dp(190)).apply { bottomMargin = dp(8) })
+        cloudStatus = label("Mikrofon aus · aktiviere JARVIS für das Wakeword.", 10f, Color.rgb(112, 153, 180))
+            .apply { setPadding(dp(3), dp(5), dp(3), 0) }
         root.addView(cloudStatus)
-        setContentView(root)
+        scroll.addView(root)
+        setContentView(scroll)
+        ensureTextToSpeech()
     }
 
     private fun memoryPreferences() = getSharedPreferences("jarvis_memory", MODE_PRIVATE)
