@@ -500,10 +500,12 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(5) })
         root.addView(row1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(button("MEIN PROFIL") { showProfileDialog() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(3) })
         row2.addView(button("GEDÄCHTNIS") { showMemoryDialog() },
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(5) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
         row2.addView(button("KALENDER") { openCalendarComposer() },
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(5) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(3) })
         root.addView(row2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
         root.addView(label("LIVE-KONSOLE", 10f, Color.rgb(103, 163, 195), true)
@@ -530,6 +532,65 @@ class MainActivity : Activity() {
         ensureTextToSpeech()
     }
 
+    private fun profilePreferences() = getSharedPreferences("jarvis_profile", MODE_PRIVATE)
+
+    private fun showProfileDialog() {
+        val prefs = profilePreferences()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+        fun addField(title: String, key: String, hint: String, lines: Int, singleLine: Boolean = false): EditText {
+            content.addView(label(title, 12f, Color.rgb(115, 177, 211), true).apply {
+                setPadding(0, dp(9), 0, dp(5))
+            })
+            val field = EditText(this).apply {
+                setText(prefs.getString(key, "").orEmpty())
+                this.hint = hint
+                setTextColor(Color.rgb(235, 246, 255))
+                setHintTextColor(Color.rgb(95, 116, 134))
+                textSize = 13f
+                minLines = lines
+                maxLines = if (singleLine) 1 else lines + 2
+                this.isSingleLine = singleLine
+                inputType = if (singleLine) InputType.TYPE_CLASS_TEXT
+                    else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                setPadding(dp(11), dp(9), dp(11), dp(9))
+                background = inputBackground()
+            }
+            content.addView(field, LinearLayout.LayoutParams(-1, if (singleLine) dp(46) else dp(78)))
+            return field
+        }
+        val preferredName = addField("WIE SOLL ICH DICH ANSPRECHEN?", "preferred_name", "Name oder gewünschte Anrede", 1, true)
+        val about = addField("ÜBER DICH", "about", "Was soll JARVIS über dich wissen?", 2)
+        val goals = addField("ZIELE UND PRIORITÄTEN", "goals", "Deine aktuellen Ziele und Prioritäten", 2)
+        val preferences = addField("ARBEITSWEISE UND VORLIEBEN", "preferences", "Wie soll JARVIS dich unterstützen?", 2)
+        AlertDialog.Builder(this)
+            .setTitle("JARVIS · Persönliches Profil")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("Lokal speichern") { _, _ ->
+                prefs.edit()
+                    .putString("preferred_name", preferredName.text.toString().trim())
+                    .putString("about", about.text.toString().trim())
+                    .putString("goals", goals.text.toString().trim())
+                    .putString("preferences", preferences.text.toString().trim())
+                    .apply()
+                Toast.makeText(this, "Profil nur auf diesem Gerät gespeichert.", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Profil löschen") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Profil wirklich löschen?")
+                    .setMessage("Alle vier Profilfelder werden lokal von diesem Gerät entfernt. Gespeicherte Gedächtnisnotizen bleiben erhalten.")
+                    .setNegativeButton("Abbrechen", null)
+                    .setPositiveButton("Löschen") { _, _ ->
+                        prefs.edit().clear().apply()
+                        Toast.makeText(this, "Persönliches Profil gelöscht.", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }
+            .setNegativeButton("Schließen", null)
+            .show()
+    }
+
     private fun memoryPreferences() = getSharedPreferences("jarvis_memory", MODE_PRIVATE)
 
     private fun rememberFact(fact: String): Int {
@@ -541,9 +602,21 @@ class MainActivity : Activity() {
 
     private fun showMemoryDialog() {
         val facts = memoryPreferences().getStringSet("facts", emptySet())?.sorted().orEmpty()
-        val message = if (facts.isEmpty()) {
-            "Dein Gedächtnis ist noch leer. Sag zum Beispiel: „Merke dir, dass ich morgens Kaffee trinke.“"
-        } else facts.mapIndexed { index, fact -> "${index + 1}. $fact" }.joinToString("\\n")
+        val profile = profilePreferences()
+        val profileLines = listOf(
+            "Anrede: " + profile.getString("preferred_name", "").orEmpty(),
+            "Über mich: " + profile.getString("about", "").orEmpty(),
+            "Ziele: " + profile.getString("goals", "").orEmpty(),
+            "Vorlieben: " + profile.getString("preferences", "").orEmpty()
+        ).filter { it.substringAfter(": ").isNotBlank() }
+        val memoryLines = facts.mapIndexed { index, fact -> "${index + 1}. $fact" }
+        val allLines = buildList {
+            if (profileLines.isNotEmpty()) { add("PERSÖNLICHES PROFIL"); addAll(profileLines) }
+            if (memoryLines.isNotEmpty()) { add("GESPEICHERTE ERINNERUNGEN"); addAll(memoryLines) }
+        }
+        val message = if (allLines.isEmpty()) {
+            "Dein Gedächtnis ist noch leer. Öffne MEIN PROFIL oder sage: „Merke dir, dass …“"
+        } else allLines.joinToString("\\n")
         AlertDialog.Builder(this)
             .setTitle("JARVIS · Gedächtnis")
             .setMessage(message)
@@ -583,8 +656,16 @@ class MainActivity : Activity() {
                 }
                 normalized.contains("was weißt du über mich") || normalized.contains("was hast du dir gemerkt") || normalized.contains("zeige mein gedächtnis") -> {
                     val facts = memoryPreferences().getStringSet("facts", emptySet())?.toList().orEmpty()
-                    reply = if (facts.isEmpty()) "Ich habe mir noch nichts gemerkt."
-                    else "Ich erinnere mich an: " + facts.joinToString(". ")
+                    val profile = profilePreferences()
+                    val profileFacts = listOf(
+                        profile.getString("preferred_name", "").orEmpty().takeIf { it.isNotBlank() }?.let { "Du möchtest mit $it angesprochen werden" },
+                        profile.getString("about", "").orEmpty().takeIf { it.isNotBlank() }?.let { "Über dich: $it" },
+                        profile.getString("goals", "").orEmpty().takeIf { it.isNotBlank() }?.let { "Deine Ziele: $it" },
+                        profile.getString("preferences", "").orEmpty().takeIf { it.isNotBlank() }?.let { "Deine Vorlieben: $it" }
+                    ).filterNotNull()
+                    val known = profileFacts + facts
+                    reply = if (known.isEmpty()) "Ich habe noch kein persönliches Profil und keine Erinnerungen. Du kannst sie unter MEIN PROFIL eintragen oder mir sagen: Merke dir …"
+                    else "Das ist in meinem lokalen Gedächtnis über dich gespeichert: " + known.joinToString(". ")
                 }
                 normalized.startsWith("vergiss ") -> {
                     val target = command.substringAfter("vergiss ", "").trim()
@@ -700,8 +781,8 @@ class MainActivity : Activity() {
         ensureTextToSpeech()
         galaxyOrbView?.setMode(GalaxyOrbView.Mode.THINKING)
         updateCloudStatus("JARVIS erkannt. Sprich jetzt deinen Befehl.")
-        appendCloudTranscript("JARVIS: Ich bin startklar. Was kann ich für dich tun?")
-        speakWakeText("Ich bin startklar. Was kann ich für dich tun?")
+        appendCloudTranscript("JARVIS: Ich bin hier. Was kann ich für dich tun?")
+        speakWakeText("Ich bin hier. Was kann ich für dich tun?")
     }
     override fun onResume() {
         super.onResume()
@@ -827,7 +908,7 @@ class MainActivity : Activity() {
         }
         cloudPrefs.edit().putBoolean("wakeword_enabled", true).apply()
         try {
-            val serviceIntent = Intent(this, WakeWordService::class.java)
+            val serviceIntent = Intent(this, WakeWordService::class.java).setAction(WakeWordService.ACTION_RESUME)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
             updateCloudStatus("Wakeword aktiv. Android zeigt eine dauerhafte Mikrofon-Benachrichtigung.")
         } catch (_: Exception) {
@@ -907,12 +988,11 @@ class MainActivity : Activity() {
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
                             galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
-                            if (wakeWordActive) {
-                                if (awaitingVoiceCommand) scheduleListeningCycle(350)
-                                else {
-                                    stopWakeWordListening()
-                                    startWakeWordService()
-                                }
+                            if (wakeWordActive && awaitingVoiceCommand) {
+                                scheduleListeningCycle(350)
+                            } else if (cloudPrefs.getBoolean("wakeword_enabled", false)) {
+                                stopWakeWordListening()
+                                startWakeWordService()
                             }
                         }
                     }
@@ -920,7 +1000,7 @@ class MainActivity : Activity() {
                         mainHandler.post {
                             updateCloudStatus("Sprachausgabe fehlgeschlagen. Bitte installiere/aktualisiere eine deutsche TTS-Stimme in Android.")
                             galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
-                            if (wakeWordActive) {
+                            if (cloudPrefs.getBoolean("wakeword_enabled", false)) {
                                 stopWakeWordListening()
                                 startWakeWordService()
                             }
