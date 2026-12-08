@@ -2,7 +2,7 @@ name: Build JARVIS APK
 
 on:
   push:
-    branches: [main, jarvis-galaxy-localhost, ollama-cloud-wakeword, jarvis-always-available]
+    branches: [main, jarvis-galaxy-localhost, ollama-cloud-wakeword, jarvis-always-available, jarvis-always-available-build]
     paths:
       - 'app/**'
       - 'build.gradle.kts'
