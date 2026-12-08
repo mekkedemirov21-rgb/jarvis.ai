@@ -700,8 +700,8 @@ class MainActivity : Activity() {
         ensureTextToSpeech()
         galaxyOrbView?.setMode(GalaxyOrbView.Mode.THINKING)
         updateCloudStatus("JARVIS erkannt. Sprich jetzt deinen Befehl.")
-        appendCloudTranscript("JARVIS: Ich bin startklar. Was kann ich für dich tun?")
-        speakWakeText("Ich bin startklar. Was kann ich für dich tun?")
+        appendCloudTranscript("JARVIS: Ich bin hier. Was kann ich für dich tun?")
+        speakWakeText("Ich bin hier. Was kann ich für dich tun?")
     }
     override fun onResume() {
         super.onResume()
@@ -827,7 +827,7 @@ class MainActivity : Activity() {
         }
         cloudPrefs.edit().putBoolean("wakeword_enabled", true).apply()
         try {
-            val serviceIntent = Intent(this, WakeWordService::class.java)
+            val serviceIntent = Intent(this, WakeWordService::class.java).setAction(WakeWordService.ACTION_RESUME)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
             updateCloudStatus("Wakeword aktiv. Android zeigt eine dauerhafte Mikrofon-Benachrichtigung.")
         } catch (_: Exception) {
@@ -907,12 +907,11 @@ class MainActivity : Activity() {
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
                             galaxyOrbView?.setMode(if (wakeWordActive) GalaxyOrbView.Mode.LISTENING else GalaxyOrbView.Mode.IDLE)
-                            if (wakeWordActive) {
-                                if (awaitingVoiceCommand) scheduleListeningCycle(350)
-                                else {
-                                    stopWakeWordListening()
-                                    startWakeWordService()
-                                }
+                            if (wakeWordActive && awaitingVoiceCommand) {
+                                scheduleListeningCycle(350)
+                            } else if (cloudPrefs.getBoolean("wakeword_enabled", false)) {
+                                stopWakeWordListening()
+                                startWakeWordService()
                             }
                         }
                     }
@@ -920,7 +919,7 @@ class MainActivity : Activity() {
                         mainHandler.post {
                             updateCloudStatus("Sprachausgabe fehlgeschlagen. Bitte installiere/aktualisiere eine deutsche TTS-Stimme in Android.")
                             galaxyOrbView?.setMode(GalaxyOrbView.Mode.IDLE)
-                            if (wakeWordActive) {
+                            if (cloudPrefs.getBoolean("wakeword_enabled", false)) {
                                 stopWakeWordListening()
                                 startWakeWordService()
                             }
