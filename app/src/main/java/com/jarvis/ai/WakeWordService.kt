@@ -37,11 +37,14 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            getSharedPreferences("jarvis_ollama_cloud", MODE_PRIVATE).edit()
+                .putBoolean("wakeword_enabled", false).apply()
             stopMonitoring()
             stopSelf()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RESUME && active) {
+            wakeTriggered = false
             listen()
             return START_NOT_STICKY
         }
