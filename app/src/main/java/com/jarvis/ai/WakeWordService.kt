@@ -20,6 +20,7 @@ import java.util.Locale
 class WakeWordService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var active = false
+    private var listening = false
     private var wakeTriggered = false
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(mainLooper)
@@ -36,8 +37,15 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            getSharedPreferences("jarvis_ollama_cloud", MODE_PRIVATE).edit()
+                .putBoolean("wakeword_enabled", false).apply()
             stopMonitoring()
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RESUME && active) {
+            wakeTriggered = false
+            listen()
             return START_NOT_STICKY
         }
         if (active) return START_NOT_STICKY
@@ -65,7 +73,6 @@ class WakeWordService : Service() {
             val power = getSystemService(POWER_SERVICE) as PowerManager
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:WakeWord").apply {
                 setReferenceCounted(false)
-                acquire()
             }
             listen()
         } catch (_: Exception) {
@@ -76,8 +83,14 @@ class WakeWordService : Service() {
     }
 
     private fun listen() {
-        if (!active) return
+        if (!active || listening) return
+        listening = true
+        // Renew only while a recognition cycle is active; never hold an unbounded CPU wake lock.
         try {
+            wakeLock?.let { lock ->
+                if (lock.isHeld) lock.release()
+                lock.acquire(90_000L)
+            }
             recognizer?.destroy()
             recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
@@ -86,8 +99,9 @@ class WakeWordService : Service() {
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
-                    override fun onError(error: Int) { retry(900) }
+                    override fun onError(error: Int) { listening = false; retry(900) }
                     override fun onResults(results: Bundle?) {
+                        listening = false
                         val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         if (isWakeWord(heard)) wake() else retry(250)
                     }
@@ -106,7 +120,7 @@ class WakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             recognizer?.startListening(request)
-        } catch (_: Exception) { retry(1200) }
+        } catch (_: Exception) { listening = false; retry(1200) }
     }
 
     private fun isWakeWord(text: String): Boolean {
@@ -121,33 +135,39 @@ class WakeWordService : Service() {
     }
 
     private fun retry(delay: Long) {
+        listening = false
         retryTask?.let { handler.removeCallbacks(it) }
         retryTask = Runnable { if (active) listen() }
         handler.postDelayed(retryTask!!, delay)
     }
 
     private fun wake() {
-        active = false
+        listening = false
         try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
+        releaseWakeLock()
         val intent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_WAKE
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
+        // Keep the foreground service alive while the user speaks to JARVIS.
+        // The Activity asks this service to resume listening after its spoken reply.
         startActivity(intent)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     private fun stopMonitoring() {
         active = false
+        listening = false
         retryTask?.let { handler.removeCallbacks(it) }
         retryTask = null
         try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
-        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
-        wakeLock = null
+        releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun releaseWakeLock() {
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
     }
 
     override fun onDestroy() { stopMonitoring(); super.onDestroy() }
@@ -155,6 +175,7 @@ class WakeWordService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.jarvis.ai.WAKEWORD_STOP"
+        const val ACTION_RESUME = "com.jarvis.ai.WAKEWORD_RESUME"
         const val ACTION_WAKE = "com.jarvis.ai.WAKEWORD_TRIGGERED"
         private const val CHANNEL = "jarvis_wakeword"
         private const val NOTIFICATION_ID = 7321

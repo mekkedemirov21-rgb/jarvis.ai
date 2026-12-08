@@ -19,6 +19,10 @@ For detailed model comparisons, setup choices, providers and the current feature
 
 The Android app has an experimental direct Ollama Cloud chat path and a foreground-only on-device wake word. It stores the API key encrypted with Android Keystore. Ollama Free has limited monthly starter usage, not unlimited free API calls; see [Ollama Cloud Android guide](docs/OLLAMA_CLOUD_ANDROID.md) before use. Prompts are sent to Ollama Cloud, which states they are not used for training or logged, but are still processed in the cloud.
 
+## Android wake-word reliability work (experimental)
+
+The `jarvis-always-available` development branch keeps the microphone foreground service alive between voice turns, uses the exact greeting “Ich bin hier. Was kann ich für dich tun?”, and bounds its partial CPU wake lock to recognition cycles rather than holding an unbounded lock. This reduces one avoidable battery drain, but it does **not** create hardware DSP hotword detection or guarantee wake-word operation in every Samsung/Android power state. The user must start the service while JARVIS is visible, grant microphone permission, keep its ongoing notification enabled, and exempt JARVIS from Samsung battery sleeping for best results. The screen-off behavior and battery use still require real-device testing on the Galaxy S22 Ultra. See [Wake word, standby and battery limits](docs/WAKE_WORD_AND_BATTERY.md).
+
 ## Run JARVIS directly on an Android phone (experimental)
 
 The Android APK can run against a local companion in Termux on the same phone. See [Galaxy local setup](docs/GALAXY_LOCAL_SETUP.md). In this mode, the APK allows HTTP only to `127.0.0.1`; all non-loopback server connections still require HTTPS. The small Qwen3.5 0.8B model is a low-resource starting point and is much less capable than a larger PC model.
